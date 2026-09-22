@@ -163,6 +163,47 @@ HTML = """
       line-height: 1.65;
     }
 
+    /* ── Paste textarea + read-only entry-number gutter ── */
+    .paste-wrap {
+      display: flex;
+      align-items: stretch;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .paste-wrap:focus-within {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(88,166,255,0.12);
+    }
+    .paste-gutter {
+      flex: 0 0 36px;
+      padding: 8px 6px 8px 0;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      line-height: 1.65;
+      color: var(--muted);
+      text-align: right;
+      white-space: pre-wrap;
+      overflow: hidden;
+      user-select: none;
+      background: var(--surface2);
+      border-right: 1px solid var(--border);
+    }
+    .paste-wrap textarea {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      border-radius: 0;
+      white-space: pre-wrap;   /* soft-wrap like VS Code: stays one logical line, wraps visually */
+      word-break: break-all;   /* long unbroken URLs wrap instead of forcing horizontal scroll */
+      overflow-wrap: anywhere;
+      overflow-x: hidden;
+    }
+    .paste-wrap textarea:focus {
+      box-shadow: none; /* the wrapper shows the focus ring instead */
+    }
+
     /* ── Buttons ── */
     .btn {
       display: inline-flex; align-items: center; gap: 6px;
@@ -251,7 +292,7 @@ HTML = """
     /* ── Episode Rows (Manual Entry) ── */
     .ep-header {
       display: grid;
-      grid-template-columns: 3fr 2fr 2fr 36px;
+      grid-template-columns: 26px 3fr 2fr 2fr 36px;
       gap: 8px; padding: 0 2px;
       margin-bottom: 7px;
     }
@@ -263,9 +304,16 @@ HTML = """
     }
     .ep-row {
       display: grid;
-      grid-template-columns: 3fr 2fr 2fr 36px;
+      grid-template-columns: 26px 3fr 2fr 2fr 36px;
       gap: 8px; margin-bottom: 8px;
       align-items: center;
+    }
+    .row-num {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      color: var(--muted);
+      text-align: right;
+      user-select: none;
     }
 
     /* ── Issue Chips (paste mode reference) ── */
@@ -381,7 +429,7 @@ HTML = """
     /* ── Responsive ── */
     @media (max-width: 700px) {
       .fields-grid { grid-template-columns: 1fr; }
-      .ep-header, .ep-row { grid-template-columns: 1fr 1fr auto; }
+      .ep-header, .ep-row { grid-template-columns: 22px 1fr 1fr auto; }
       .ep-header .col-label:nth-child(3), .ep-row .ep-notes { display: none; }
     }
   </style>
@@ -464,7 +512,10 @@ HTML = """
           <div class="hint-block">
             <strong>Format:</strong> &nbsp;Episode ID &nbsp;→ &nbsp;Issue Type (optional) &nbsp;→ &nbsp;Comment (optional), one per line block
           </div>
-          <textarea name="raw" id="raw-input" placeholder="55266322&#10;Issue Type&#10;Comment&#10;&#10;55266322">{{ raw or '' }}</textarea>
+          <div class="paste-wrap">
+            <div class="paste-gutter" id="raw-gutter" aria-hidden="true"></div>
+            <textarea name="raw" id="raw-input" placeholder="55266322&#10;Issue Type&#10;Comment&#10;&#10;55266322">{{ raw or '' }}</textarea>
+          </div>
 
           <span class="chips-label">Issue Types — click to copy into textarea</span>
           <div class="chips-row">
@@ -477,6 +528,7 @@ HTML = """
         <!-- Manual Entry Tab -->
         <div id="tab-manual" class="tab-panel">
           <div class="ep-header">
+            <span></span>
             <span class="col-label">Episode ID</span>
             <span class="col-label">Issue Type</span>
             <span class="col-label ep-notes">Notes</span>
@@ -591,16 +643,28 @@ HTML = """
     div.className = 'ep-row';
     div.id = id;
     div.innerHTML = `
+      <span class="row-num"></span>
       <input type="text" class="ep-epid"  placeholder="Episode ID" value="${epid}" />
       <select class="ep-issue">${buildSelectOpts(issue)}</select>
       <input type="text" class="ep-notes" placeholder="Notes (optional)" value="${notes}" />
       <button type="button" class="btn btn-remove" onclick="removeEpRow('${id}')" title="Remove">✕</button>
     `;
     document.getElementById('episode-rows').appendChild(div);
+    renumberManualRows();
   }
   function removeEpRow(id) {
     const el = document.getElementById(id);
     if (el) el.remove();
+    renumberManualRows();
+  }
+  /* Sequentially number manual-entry rows in the UI only — purely for
+     auditors to see progress; never sent in the raw text or to Airtable
+     as anything other than plain episode IDs. */
+  function renumberManualRows() {
+    document.querySelectorAll('#episode-rows .ep-row').forEach((row, i) => {
+      const badge = row.querySelector('.row-num');
+      if (badge) badge.textContent = (i + 1) + '.';
+    });
   }
 
   /* ── Convert manual rows → raw text before submit ── */
@@ -619,6 +683,59 @@ HTML = """
     });
     document.getElementById('raw-input').value = lines.join('\\n');
   }
+
+  /* ── Read-only entry-number gutter for the paste textarea ──
+     Purely visual: never touches the textarea's actual value. Entries
+     are separated by a blank line, so a new block starts either at the
+     very first line or right after a blank line. Each line in the
+     textarea gets a matching gutter row (blank if it isn't a block's
+     first line) so the two stay pixel-aligned.
+
+     The textarea now soft-wraps (like VS Code): a long logical line can
+     span several visual rows. So a single line-number label needs to be
+     followed by blank filler rows for each extra wrapped row, or the
+     gutter drifts out of alignment with the text next to it. We estimate
+     how many visual rows a line takes by measuring the monospace
+     character width against the textarea's current content width (chars
+     wrap at any character, matching word-break: break-all). */
+  function charsPerGutterRow(ta) {
+    const cs = getComputedStyle(ta);
+    const canvas = charsPerGutterRow._canvas || (charsPerGutterRow._canvas = document.createElement('canvas'));
+    const ctx = canvas.getContext('2d');
+    ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const charWidth = ctx.measureText('M').width || 7;
+    const contentWidth = ta.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    return Math.max(1, Math.floor(contentWidth / charWidth));
+  }
+
+  function updatePasteGutter() {
+    const ta     = document.getElementById('raw-input');
+    const gutter = document.getElementById('raw-gutter');
+    const perRow = charsPerGutterRow(ta);
+    let n = 0;
+    let atBlockStart = true;
+    const gutterLines = [];
+    ta.value.split('\\n').forEach(line => {
+      const wraps = Math.max(1, Math.ceil(line.length / perRow));
+      if (line.trim() === '') {
+        atBlockStart = true;
+        gutterLines.push('');
+      } else if (atBlockStart) {
+        n++;
+        atBlockStart = false;
+        gutterLines.push(n + '.');
+      } else {
+        gutterLines.push('');
+      }
+      for (let i = 1; i < wraps; i++) gutterLines.push('');
+    });
+    gutter.textContent = gutterLines.join('\\n');
+    gutter.scrollTop = ta.scrollTop;
+  }
+
+  /* Recompute on resize too, since the wrap width — and therefore how
+     many visual rows each line takes — changes with the textarea's width. */
+  window.addEventListener('resize', updatePasteGutter);
 
   /* ── Copy chip text to clipboard ── */
   function copyChip(el, text) {
@@ -706,12 +823,19 @@ HTML = """
       // Focus the URL field of the newly added row
       const rows = document.querySelectorAll('#episode-rows .ep-row');
       const lastRow = rows[rows.length - 1];
-      if (lastRow) lastRow.querySelector('.ep-url').focus();
+      if (lastRow) lastRow.querySelector('.ep-epid').focus();
     }
   });
 
+  /* ── Keep the entry-number gutter in sync with the paste textarea ── */
+  const rawInputEl = document.getElementById('raw-input');
+  rawInputEl.addEventListener('input',  updatePasteGutter);
+  rawInputEl.addEventListener('scroll', updatePasteGutter);
+
   /* Init one blank episode row */
   addEpisodeRow();
+  /* Draw the gutter for any pre-filled paste content (e.g. after a form re-render) */
+  updatePasteGutter();
 </script>
 </body>
 </html>
@@ -719,6 +843,7 @@ HTML = """
 
 PRIMARY_SITE          = "Redwood City Office"
 EPISODE_URL_TEMPLATE  = "https://data-manager.cloud.dynarobotics.ai/episodes/{}"
+LIST_PREFIX_RE        = re.compile(r'^\d+\.\s*')   # e.g. "1. " — cosmetic list numbering, stripped before parsing
 EPID_RE               = re.compile(r'^\d+$')
 EP_URL_RE             = re.compile(r'/episodes/(\d+)')
 
@@ -729,7 +854,10 @@ def build_episode_url(episode_id):
 def resolve_episode_id(line):
     """Identify a 'header' line: a bare episode ID (the expected input),
     or — for backward compatibility — a pasted episode URL from which the
-    ID can still be extracted. Returns None if the line is neither."""
+    ID can still be extracted. A leading UI list number (e.g. "1. ") is
+    stripped first since it's purely cosmetic and never part of the ID.
+    Returns None if the line is neither."""
+    line = LIST_PREFIX_RE.sub('', line, count=1)
     if EPID_RE.match(line):
         return line
     m = EP_URL_RE.search(line)
