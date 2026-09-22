@@ -184,46 +184,22 @@ HTML = """
       line-height: 1.65;
       color: var(--muted);
       text-align: right;
-      white-space: pre-wrap;
+      white-space: pre;
       overflow: hidden;
       user-select: none;
       background: var(--surface2);
       border-right: 1px solid var(--border);
-    }
-    /* Marks a visual row that's a soft-wrap continuation (long line spilling
-       over), NOT a real newline — kept visually distinct from the blank
-       gutter cells used for actual newlines (2nd/3rd line of an entry, or
-       the blank separator between entries). */
-    .paste-gutter .wrap-mark {
-      color: var(--accent);
-      opacity: 0.5;
     }
     .paste-wrap textarea {
       flex: 1;
       min-width: 0;
       border: none;
       border-radius: 0;
-      white-space: pre-wrap;   /* soft-wrap like VS Code: stays one logical line, wraps visually */
-      word-break: break-all;   /* long unbroken URLs wrap instead of forcing horizontal scroll */
-      overflow-wrap: anywhere;
-      overflow-x: hidden;
-      overflow-y: hidden;      /* height auto-grows to content, so no internal scrollbar needed */
-      resize: none;            /* auto-grow replaces the manual drag-handle */
+      white-space: pre;
+      overflow-x: auto;
     }
     .paste-wrap textarea:focus {
       box-shadow: none; /* the wrapper shows the focus ring instead */
-    }
-    .paste-legend {
-      display: flex;
-      gap: 16px;
-      margin-top: 6px;
-      font-size: 10px;
-      color: var(--muted);
-    }
-    .paste-legend .wrap-mark {
-      color: var(--accent);
-      opacity: 0.5;
-      font-family: 'JetBrains Mono', monospace;
     }
 
     /* ── Buttons ── */
@@ -538,10 +514,6 @@ HTML = """
             <div class="paste-gutter" id="raw-gutter" aria-hidden="true"></div>
             <textarea name="raw" id="raw-input" placeholder="55266322&#10;Issue Type&#10;Comment&#10;&#10;55266322">{{ raw or '' }}</textarea>
           </div>
-          <div class="paste-legend" aria-hidden="true">
-            <span><span class="wrap-mark">↳</span> wrapped (same line, just spilling over)</span>
-            <span>blank gutter cell = an actual new line</span>
-          </div>
 
           <span class="chips-label">Issue Types — click to copy into textarea</span>
           <div class="chips-row">
@@ -561,9 +533,13 @@ HTML = """
             <span></span>
           </div>
           <div id="episode-rows"></div>
-          <button type="button" class="btn btn-ghost" style="margin-top:4px" onclick="addEpisodeRow()">+ Add Episode</button>
+          <div style="display:flex; gap:8px; margin-top:4px; flex-wrap:wrap">
+            <button type="button" class="btn btn-ghost" onclick="addEpisodeRow()">+ Add Episode</button>
+            <button type="button" class="btn btn-ghost" onclick="seedEpisodeRows(10)">+ 10 Rows</button>
+          </div>
           <p style="font-size:11px; color:var(--muted); margin-top:10px; font-family:'JetBrains Mono',monospace;">
-            Rows convert to raw format on submit. Switch to Paste tab to review.
+            Starts with 25 blank rows &mdash; blank rows are ignored on submit, so leftovers are fine.
+            Enter jumps to the next row. Switch to Paste tab to review.
           </p>
         </div>
 
@@ -627,6 +603,10 @@ HTML = """
   let epRowCount  = 0;
   let activeTab   = 'paste';
 
+  /* How many blank rows the Manual Entry grid starts with. Blank rows are
+     skipped on submit, so leftovers never reach the TSV or Airtable. */
+  const PRESET_ROWS = 25;
+
   /* ── Tabs ── */
   function switchTab(tab, btn) {
     activeTab = tab;
@@ -662,7 +642,7 @@ HTML = """
       `<option value="${t}"${t === selected ? ' selected' : ''}>${t}</option>`
     ).join('');
   }
-  function addEpisodeRow(epid = '', issue = 'No Issues', notes = '') {
+  function addEpisodeRow(epid = '', issue = 'No Issues', notes = '', renumber = true) {
     epRowCount++;
     const id  = 'erow-' + epRowCount;
     const div = document.createElement('div');
@@ -676,6 +656,12 @@ HTML = """
       <button type="button" class="btn btn-remove" onclick="removeEpRow('${id}')" title="Remove">✕</button>
     `;
     document.getElementById('episode-rows').appendChild(div);
+    if (renumber) renumberManualRows();
+  }
+  /* Drop a block of blank rows into the grid so auditors can type straight
+     down the list instead of clicking "+ Add Episode" for every episode. */
+  function seedEpisodeRows(n = PRESET_ROWS) {
+    for (let i = 0; i < n; i++) addEpisodeRow('', 'No Issues', '', false);
     renumberManualRows();
   }
   function removeEpRow(id) {
@@ -715,60 +701,27 @@ HTML = """
      are separated by a blank line, so a new block starts either at the
      very first line or right after a blank line. Each line in the
      textarea gets a matching gutter row (blank if it isn't a block's
-     first line) so the two stay pixel-aligned.
-
-     The textarea now soft-wraps (like VS Code): a long logical line can
-     span several visual rows. So a single line-number label needs to be
-     followed by blank filler rows for each extra wrapped row, or the
-     gutter drifts out of alignment with the text next to it. We estimate
-     how many visual rows a line takes by measuring the monospace
-     character width against the textarea's current content width (chars
-     wrap at any character, matching word-break: break-all). */
-  function charsPerGutterRow(ta) {
-    const cs = getComputedStyle(ta);
-    const canvas = charsPerGutterRow._canvas || (charsPerGutterRow._canvas = document.createElement('canvas'));
-    const ctx = canvas.getContext('2d');
-    ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-    const charWidth = ctx.measureText('M').width || 7;
-    const contentWidth = ta.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-    return Math.max(1, Math.floor(contentWidth / charWidth));
-  }
-
+     first line) so the two stay pixel-aligned. */
   function updatePasteGutter() {
     const ta     = document.getElementById('raw-input');
     const gutter = document.getElementById('raw-gutter');
-    // Auto-grow the textarea to fit its content, so every line is visible
-    // without an internal scrollbar or manually dragging the resize handle.
-    ta.style.height = 'auto';
-    ta.style.height = ta.scrollHeight + 'px';
-    const perRow = charsPerGutterRow(ta);
     let n = 0;
     let atBlockStart = true;
-    const gutterRows = [];
-    ta.value.split('\\n').forEach(line => {
-      const wraps = Math.max(1, Math.ceil(line.length / perRow));
-      // First visual row = a real newline (an actual line in the entry).
+    const gutterLines = ta.value.split('\\n').map(line => {
       if (line.trim() === '') {
         atBlockStart = true;
-        gutterRows.push('');
-      } else if (atBlockStart) {
+        return '';
+      }
+      if (atBlockStart) {
         n++;
         atBlockStart = false;
-        gutterRows.push(n + '.');
-      } else {
-        gutterRows.push('');
+        return n + '.';
       }
-      // Extra visual rows beyond the first = soft-wrap only, not a real
-      // newline — mark them so they read differently from a blank real line.
-      for (let i = 1; i < wraps; i++) gutterRows.push('<span class="wrap-mark">↳</span>');
+      return '';
     });
-    gutter.innerHTML = gutterRows.join('\\n');
+    gutter.textContent = gutterLines.join('\\n');
     gutter.scrollTop = ta.scrollTop;
   }
-
-  /* Recompute on resize too, since the wrap width — and therefore how
-     many visual rows each line takes — changes with the textarea's width. */
-  window.addEventListener('resize', updatePasteGutter);
 
   /* ── Copy chip text to clipboard ── */
   function copyChip(el, text) {
@@ -836,28 +789,32 @@ HTML = """
     // Paste tab — clear textarea
     document.getElementById('raw-input').value = '';
 
-    // Manual tab — clear rows and start fresh
+    // Manual tab — clear rows and start fresh with the preset block
     document.getElementById('episode-rows').innerHTML = '';
     epRowCount = 0;
-    addEpisodeRow();
+    seedEpisodeRows();
 
     // Hide output section
     document.getElementById('output-section').innerHTML = '';
   }
 
-  /* ── Enter key adds a new row in manual entry mode ── */
+  /* ── Enter key moves down the grid in manual entry mode ──
+     Rows already exist, so Enter jumps to the next row's Episode ID field.
+     Only when you're on the last row does it append a fresh one. */
   document.getElementById('main-form').addEventListener('keydown', function(e) {
     if (e.key !== 'Enter') return;
     if (activeTab !== 'manual') return;
     const tag = e.target.tagName.toLowerCase();
-    if (tag === 'input' && e.target.closest('#episode-rows')) {
-      e.preventDefault();
-      addEpisodeRow();
-      // Focus the URL field of the newly added row
-      const rows = document.querySelectorAll('#episode-rows .ep-row');
-      const lastRow = rows[rows.length - 1];
-      if (lastRow) lastRow.querySelector('.ep-epid').focus();
-    }
+    if (tag !== 'input' || !e.target.closest('#episode-rows')) return;
+
+    e.preventDefault();
+    const rows = Array.from(document.querySelectorAll('#episode-rows .ep-row'));
+    const idx  = rows.indexOf(e.target.closest('.ep-row'));
+    if (idx === -1) return;
+    if (idx === rows.length - 1) addEpisodeRow();
+
+    const next = document.querySelectorAll('#episode-rows .ep-row')[idx + 1];
+    if (next) next.querySelector('.ep-epid').focus();
   });
 
   /* ── Keep the entry-number gutter in sync with the paste textarea ── */
@@ -865,8 +822,8 @@ HTML = """
   rawInputEl.addEventListener('input',  updatePasteGutter);
   rawInputEl.addEventListener('scroll', updatePasteGutter);
 
-  /* Init one blank episode row */
-  addEpisodeRow();
+  /* Init the manual-entry grid with a preset block of blank rows */
+  seedEpisodeRows();
   /* Draw the gutter for any pre-filled paste content (e.g. after a form re-render) */
   updatePasteGutter();
 </script>
