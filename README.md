@@ -8,6 +8,7 @@
 ## Running the Auditing Tool
 1. From the project directory, run `python3 app.py` in a new terminal window.
 2. Open a browser window and enter `localhost:5000` in the search bar.
+3. If you can see the UI on the browser window, you are now ready to get started with auditing.
 
 ## Change Log
 1. Created before August 2026 by Osiris Gray
