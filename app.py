@@ -462,9 +462,9 @@ HTML = """
         <!-- Paste Tab -->
         <div id="tab-paste" class="tab-panel active">
           <div class="hint-block">
-            <strong>Format:</strong> &nbsp;URL &nbsp;→ &nbsp;Issue Type (optional) &nbsp;→ &nbsp;Comment (optional), one per line block
+            <strong>Format:</strong> &nbsp;Episode ID &nbsp;→ &nbsp;Issue Type (optional) &nbsp;→ &nbsp;Comment (optional), one per line block
           </div>
-          <textarea name="raw" id="raw-input" placeholder="https://...&#10;Issue Type&#10;Comment&#10;&#10;https://...">{{ raw or '' }}</textarea>
+          <textarea name="raw" id="raw-input" placeholder="55266322&#10;Issue Type&#10;Comment&#10;&#10;55266322">{{ raw or '' }}</textarea>
 
           <span class="chips-label">Issue Types — click to copy into textarea</span>
           <div class="chips-row">
@@ -477,7 +477,7 @@ HTML = """
         <!-- Manual Entry Tab -->
         <div id="tab-manual" class="tab-panel">
           <div class="ep-header">
-            <span class="col-label">Video URL</span>
+            <span class="col-label">Episode ID</span>
             <span class="col-label">Issue Type</span>
             <span class="col-label ep-notes">Notes</span>
             <span></span>
@@ -584,14 +584,14 @@ HTML = """
       `<option value="${t}"${t === selected ? ' selected' : ''}>${t}</option>`
     ).join('');
   }
-  function addEpisodeRow(url = '', issue = 'No Issues', notes = '') {
+  function addEpisodeRow(epid = '', issue = 'No Issues', notes = '') {
     epRowCount++;
     const id  = 'erow-' + epRowCount;
     const div = document.createElement('div');
     div.className = 'ep-row';
     div.id = id;
     div.innerHTML = `
-      <input type="text" class="ep-url"   placeholder="https://..." value="${url}" />
+      <input type="text" class="ep-epid"  placeholder="Episode ID" value="${epid}" />
       <select class="ep-issue">${buildSelectOpts(issue)}</select>
       <input type="text" class="ep-notes" placeholder="Notes (optional)" value="${notes}" />
       <button type="button" class="btn btn-remove" onclick="removeEpRow('${id}')" title="Remove">✕</button>
@@ -609,11 +609,11 @@ HTML = """
     const rows  = document.querySelectorAll('#episode-rows .ep-row');
     const lines = [];
     rows.forEach(row => {
-      const url   = row.querySelector('.ep-url').value.trim();
+      const epid  = row.querySelector('.ep-epid').value.trim();
       const issue = row.querySelector('.ep-issue').value;
       const notes = row.querySelector('.ep-notes').value.trim();
-      if (!url) return;
-      lines.push(url);
+      if (!epid) return;
+      lines.push(epid);
       lines.push(issue);
       if (notes) lines.push(notes);
     });
@@ -717,33 +717,44 @@ HTML = """
 </html>
 """
 
-PRIMARY_SITE = "Redwood City Office"
-URL_RE       = re.compile(r'https?://')
-EP_RE        = re.compile(r'/episodes/(\d+)')
+PRIMARY_SITE          = "Redwood City Office"
+EPISODE_URL_TEMPLATE  = "https://data-manager.cloud.dynarobotics.ai/episodes/{}"
+EPID_RE               = re.compile(r'^\d+$')
+EP_URL_RE             = re.compile(r'/episodes/(\d+)')
 
-def extract_id(url):
-    m = EP_RE.search(url)
-    return m.group(1) if m else url
+def build_episode_url(episode_id):
+    """Construct the full episode URL from a bare episode ID."""
+    return EPISODE_URL_TEMPLATE.format(episode_id)
+
+def resolve_episode_id(line):
+    """Identify a 'header' line: a bare episode ID (the expected input),
+    or — for backward compatibility — a pasted episode URL from which the
+    ID can still be extracted. Returns None if the line is neither."""
+    if EPID_RE.match(line):
+        return line
+    m = EP_URL_RE.search(line)
+    return m.group(1) if m else None
 
 def parse(raw):
     lines = [l.strip() for l in raw.strip().splitlines() if l.strip()]
     groups = []
     for line in lines:
-        if URL_RE.match(line):
-            groups.append((line, []))
+        epid = resolve_episode_id(line)
+        if epid:
+            groups.append((epid, []))
         else:
             if groups:
                 groups[-1][1].append(line)
 
     rows = []
-    for url, extras in groups:
+    for epid, extras in groups:
         issue = extras[0] if len(extras) > 0 else "No Issues"
         note  = extras[1] if len(extras) > 1 else ""
         rows.append({
-            "episode_id": extract_id(url),
+            "episode_id": epid,
             "issue_type": issue,
             "notes":      note,
-            "url":        url        # ← make sure full URL is stored
+            "url":        build_episode_url(epid)   # ← URL constructed from episode ID
         })
 
     return rows
@@ -792,7 +803,7 @@ def build_tsv(operator, rows, creator, created):
     for r in rows:
         lines.append("\t".join([
             r["episode_id"], r["issue_type"], r["notes"],
-            creator, operator, r["dataset"], PRIMARY_SITE, r["url"]  # ← r["url"] not r["episode_id"]
+            creator, operator, r["dataset"], PRIMARY_SITE, r["url"]  # ← r["url"] constructed from episode ID
         ]))
     return "\n".join(lines)
 
@@ -809,7 +820,7 @@ def build_table(operator, rows, creator, created):
             operator,
             r["dataset"],
             PRIMARY_SITE,
-            f'<a href="{r["url"]}" target="_blank">{r["url"]}</a>'  # ← full URL in both href and display
+            f'<a href="{r["url"]}" target="_blank">{r["url"]}</a>'  # ← URL constructed from episode ID, used for both href and display
         ]
         trs += "<tr>" + "".join(f"<td>{c}</td>" for c in cols) + "</tr>"
     return f"<table><tr>{th}</tr>{trs}</table>"
