@@ -207,6 +207,8 @@ HTML = """
       word-break: break-all;   /* long unbroken URLs wrap instead of forcing horizontal scroll */
       overflow-wrap: anywhere;
       overflow-x: hidden;
+      overflow-y: hidden;      /* height auto-grows to content, so no internal scrollbar needed */
+      resize: none;            /* auto-grow replaces the manual drag-handle */
     }
     .paste-wrap textarea:focus {
       box-shadow: none; /* the wrapper shows the focus ring instead */
@@ -735,6 +737,10 @@ HTML = """
   function updatePasteGutter() {
     const ta     = document.getElementById('raw-input');
     const gutter = document.getElementById('raw-gutter');
+    // Auto-grow the textarea to fit its content, so every line is visible
+    // without an internal scrollbar or manually dragging the resize handle.
+    ta.style.height = 'auto';
+    ta.style.height = ta.scrollHeight + 'px';
     const perRow = charsPerGutterRow(ta);
     let n = 0;
     let atBlockStart = true;
