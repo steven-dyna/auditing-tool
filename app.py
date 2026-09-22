@@ -190,6 +190,14 @@ HTML = """
       background: var(--surface2);
       border-right: 1px solid var(--border);
     }
+    /* Marks a visual row that's a soft-wrap continuation (long line spilling
+       over), NOT a real newline — kept visually distinct from the blank
+       gutter cells used for actual newlines (2nd/3rd line of an entry, or
+       the blank separator between entries). */
+    .paste-gutter .wrap-mark {
+      color: var(--accent);
+      opacity: 0.5;
+    }
     .paste-wrap textarea {
       flex: 1;
       min-width: 0;
@@ -202,6 +210,18 @@ HTML = """
     }
     .paste-wrap textarea:focus {
       box-shadow: none; /* the wrapper shows the focus ring instead */
+    }
+    .paste-legend {
+      display: flex;
+      gap: 16px;
+      margin-top: 6px;
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .paste-legend .wrap-mark {
+      color: var(--accent);
+      opacity: 0.5;
+      font-family: 'JetBrains Mono', monospace;
     }
 
     /* ── Buttons ── */
@@ -516,6 +536,10 @@ HTML = """
             <div class="paste-gutter" id="raw-gutter" aria-hidden="true"></div>
             <textarea name="raw" id="raw-input" placeholder="55266322&#10;Issue Type&#10;Comment&#10;&#10;55266322">{{ raw or '' }}</textarea>
           </div>
+          <div class="paste-legend" aria-hidden="true">
+            <span><span class="wrap-mark">↳</span> wrapped (same line, just spilling over)</span>
+            <span>blank gutter cell = an actual new line</span>
+          </div>
 
           <span class="chips-label">Issue Types — click to copy into textarea</span>
           <div class="chips-row">
@@ -714,22 +738,25 @@ HTML = """
     const perRow = charsPerGutterRow(ta);
     let n = 0;
     let atBlockStart = true;
-    const gutterLines = [];
+    const gutterRows = [];
     ta.value.split('\\n').forEach(line => {
       const wraps = Math.max(1, Math.ceil(line.length / perRow));
+      // First visual row = a real newline (an actual line in the entry).
       if (line.trim() === '') {
         atBlockStart = true;
-        gutterLines.push('');
+        gutterRows.push('');
       } else if (atBlockStart) {
         n++;
         atBlockStart = false;
-        gutterLines.push(n + '.');
+        gutterRows.push(n + '.');
       } else {
-        gutterLines.push('');
+        gutterRows.push('');
       }
-      for (let i = 1; i < wraps; i++) gutterLines.push('');
+      // Extra visual rows beyond the first = soft-wrap only, not a real
+      // newline — mark them so they read differently from a blank real line.
+      for (let i = 1; i < wraps; i++) gutterRows.push('<span class="wrap-mark">↳</span>');
     });
-    gutter.textContent = gutterLines.join('\\n');
+    gutter.innerHTML = gutterRows.join('\\n');
     gutter.scrollTop = ta.scrollTop;
   }
 
