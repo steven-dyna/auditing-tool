@@ -11,13 +11,17 @@ load_dotenv()
 app = Flask(__name__)
 
 ISSUE_TYPES = [
-    "No Issues",
-    "Grading",
-    "SOP Compliance",
+   "No Issues",
+    "Over Grading",
+    "Under Grading",
+    "Critical Error",
     "Method Feedback",
     "Episode Metadata",
     "Training Feedback",
     "Unusable Data",
+    "Invalidte",
+    "Pending Review",
+    "Review Completed"
 ]
 
 PACIFIC     = ZoneInfo("America/Los_Angeles")
